@@ -1,7 +1,8 @@
 import createVerovioModule from 'verovio/wasm';
 import { VerovioToolkit } from 'verovio/esm';
 import { Midi } from '@tonejs/midi';
-import Soundfont from 'soundfont-player';
+import { createPiano } from './piano.js';
+import { arrange, interpretationFor } from './performance.js';
 const $ = id => document.getElementById(id);
 import { createKeyboard } from './keyboard.js';
 if(location.protocol==='pianolab:')document.body.classList.add('native');
@@ -25,26 +26,15 @@ const keyboard=createKeyboard($('keyboard'),async midi=>{
 async function preparePiano(){
  audio ||= new (window.AudioContext || window.webkitAudioContext)();await audio.resume();
  if(piano)return;
- if(!pianoLoading)pianoLoading=(async()=>{
-  const compressor=audio.createDynamicsCompressor();compressor.threshold.value=-18;compressor.ratio.value=3;compressor.connect(audio.destination);
-  const bus=audio.createGain();bus.gain.value=.85;bus.connect(compressor);
-  const room=audio.createConvolver(),wet=audio.createGain();wet.gain.value=.16;
-  const impulse=audio.createBuffer(2,Math.floor(audio.sampleRate*1.15),audio.sampleRate);
-  let seed=23;for(let ch=0;ch<2;ch++){const data=impulse.getChannelData(ch);for(let i=0;i<data.length;i++){seed=(1664525*seed+1013904223)>>>0;data[i]=(seed/2147483648-1)*Math.pow(1-i/data.length,3)*.32;}}
-  room.buffer=impulse;bus.connect(room);room.connect(wet);wet.connect(compressor);
-  piano=await Soundfont.instrument(audio,'/vendor/acoustic_grand_piano-mp3.js',{destination:bus,gain:.8,attack:.003,decay:.15,sustain:.85,release:.28});
- })().catch(e=>{pianoLoading=null;throw e;});
- await pianoLoading;
+ pianoLoading ||= createPiano(audio).catch(e=>{pianoLoading=null;throw e;});
+ piano=await pianoLoading;
 }
-function soundNote(n,when,length){
- // A gentle melodic emphasis and stable phrase variation preserve the written rhythm.
- const chord=notes.filter(x=>Math.abs(x.time-n.time)<.001);
- const melody=n.midi===Math.max(...chord.map(x=>x.midi));
- const variation=1+.045*Math.sin(n.ticks*.071+n.midi*1.7);
- const gain=Math.min(.95,n.velocity*(melody?1.07:.85)*variation);
- piano.play(n.midi,when,{duration:Math.max(.045,length*.96),gain,release:n.midi<48?.34:.24});
+function soundNote(n,when,elapsed=0){
+ const duration=(n.duration*n.hold-elapsed)/rate;
+ if(duration<=0)return;
+ piano.play(n.midi,when+(elapsed?0:n.delay),{duration:Math.max(.035,duration),gain:n.gain,release:n.release,offset:elapsed/rate});
 }
-
+let scoreTime,playTime;
 let expansionMap={}, toolkit, notes = [], duration = 0, audio, piano, playing = false, offset = 0, origin = 0, rate = 1, next = 0, timer, loaded = false, highlighted = [], currentPage = 1, pageCache = new Map(), layoutSize = null;
 const fmt = n => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2,'0')}`;
 function position(){return playing ? Math.min(duration, offset + (audio.currentTime - origin)*rate) : offset;}
@@ -77,7 +67,7 @@ function reflow(force=false){
  if(mode==='performance' && !performanceSize)performanceSize=options;
  const anchor=$('score').querySelector('.measure')?.id;
  toolkit.setOptions(options);toolkit.redoLayout();layoutSize=size;pageCache.clear();
- const page=playing?activePage(toolkit.getElementsAtTime(Math.round(position()*1000))):anchor?toolkit.getPageWithElement(anchor):currentPage;
+ const page=playing?activePage(toolkit.getElementsAtTime(Math.round(scoreTime(position())*1000))):anchor?toolkit.getPageWithElement(anchor):currentPage;
  showPage(page>0?page:currentPage);update();
 }
 function update(follow=false){
@@ -85,7 +75,7 @@ function update(follow=false){
  $('seek').value=t;$('clock').textContent=`${fmt(t)} / ${fmt(duration)}`;
  highlighted.forEach(el=>el.classList.remove('active'));highlighted=[];
  if(toolkit && loaded){
-  const active=toolkit.getElementsAtTime(Math.round(t*1000));
+  const active=toolkit.getElementsAtTime(Math.round(scoreTime(t)*1000));
   if((playing && mode==='practice') || follow){const page=activePage(active);if(page!==currentPage)showPage(page);}
   for(const id of active.notes || []){
    const el=originalIds(id).map(original=>document.getElementById(original)).find(Boolean);
@@ -112,10 +102,10 @@ $('mode').onchange=()=>{
 function seekToNote(id){
  if(!loaded)return;
  const times=originalIds(id).map(candidate=>toolkit.getTimeForElement(candidate)).filter(t=>Number.isFinite(t)&&t>=0);
- const now=position()*1000;
+ const now=scoreTime(position())*1000;
  const target=times.length?times.reduce((a,b)=>Math.abs(b-now)<Math.abs(a-now)?b:a):toolkit.getTimeForElement(id);
  if(!Number.isFinite(target)||target<0)return;
- const resume=playing;pause();offset=Math.max(0,Math.min(duration,target/1000));update();
+ const resume=playing;pause();offset=Math.max(0,Math.min(duration,playTime(target/1000)));update();
  if(resume)play();
 }
 let swipe;
@@ -141,11 +131,11 @@ async function play(){
   origin=audio.currentTime;playing=true;
   next=notes.findIndex(n=>n.time>=offset);if(next<0)next=notes.length;
   // Resume sustained notes intersecting the seek position.
-  for(const n of notes)if(n.time<offset && n.time+n.duration>offset)soundNote(n,audio.currentTime,(n.time+n.duration-offset)/rate);
+  for(const n of notes)if(n.time<offset && n.time+n.duration>offset)soundNote(n,audio.currentTime,offset-n.time);
   $('play').textContent='Ⅱ 暂停';
   const tick=()=>{
    const t=position();
-   while(next<notes.length && notes[next].time<=t+0.18*rate){const n=notes[next++];soundNote(n,Math.max(audio.currentTime,origin+(n.time-offset)/rate),n.duration/rate);}
+   while(next<notes.length && notes[next].time<=t+0.18*rate){const n=notes[next++];soundNote(n,Math.max(audio.currentTime,origin+(n.time-offset)/rate));}
    update();if(t>=duration){pause();offset=duration;update();}
   };tick();timer=setInterval(tick,25);
  }catch(e){pause();$('status').textContent=`播放失败：${e.message}`;}finally{$('play').disabled=!loaded;}
@@ -180,10 +170,16 @@ async function load(){
  $('midi-download').href=midiUrl;$('midi-download').download='score.mid';
  if(window.webkit?.messageHandlers?.exportMIDI)$('midi-download').onclick=e=>{e.preventDefault();window.webkit.messageHandlers.exportMIDI.postMessage(base64);};
  $('download').href=scoreUrl;
- notes=midi.tracks.flatMap(t=>t.notes).sort((a,b)=>a.time-b.time); duration=midi.duration;
+ const interpretation=interpretationFor(xml);
+ const reportUrl=!interpretation&&project?.reportURL;
+ const report=reportUrl?await fetch(reportUrl).then(r=>{if(!r.ok)throw Error('演奏标记读取失败');return r.json();}):null;
+ const swing=report?.other_markings.find(m=>m.kind==='swing');
+ ({notes,scoreTime,playTime}=arrange(midi,toolkit,expansionMap,swing,interpretation));
+ duration=playTime(midi.duration);
  if(!notes.length || !Number.isFinite(duration) || duration<=0)throw Error('识谱结果未生成可播放音符');
  loaded=true;offset=0;pageCache.clear();layoutSize=null;reflow();
  $('play').disabled=false;$('stop').disabled=false;$('seek').disabled=false;$('seek').max=duration;$('download').hidden=false;
+ if(interpretation)$('badge').textContent=interpretation.label;
  $('status').textContent='曲谱已就绪 · 原声钢琴采样';update();
  window.__pianoLab={get mode(){return mode},get page(){return currentPage},get pages(){return toolkit?.getPageCount()},get tempos(){return midi.header.tempos},get notes(){return notes.length},get duration(){return duration},get playing(){return playing},get position(){return position()},get audioState(){return audio?.state},get toolkit(){return toolkit},get audio(){return audio},get piano(){return piano}};
  }catch(e){$('status').textContent=`加载失败：${e.message}`;const message=document.createElement('div');message.className='empty';message.textContent=`曲谱加载失败：${e.message}。请返回项目重试。`;$('score').replaceChildren(message);}
