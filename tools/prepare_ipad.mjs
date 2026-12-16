@@ -1,0 +1,11 @@
+import {build} from 'esbuild';
+import {mkdir,copyFile,readFile,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+process.chdir(fileURLToPath(new URL('..',import.meta.url)));
+const root='ios/PianoLab/Web';
+await mkdir(`${root}/vendor`,{recursive:true});
+await build({entryPoints:['web/app.js'],bundle:true,format:'iife',outfile:`${root}/app.js`,external:['node:module'],logLevel:'warning'});
+const html=await readFile('static/index.html','utf8');
+await writeFile(`${root}/index.html`,html.replace('type="module" ','').replaceAll(' download',''));
+for(const file of ['style.css','demo.musicxml','vendor/acoustic_grand_piano-mp3.js'])await copyFile(`static/${file}`,`${root}/${file}`);
+console.log('iPad offline assets prepared:',root);

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>曲谱试奏 · Piano Lab</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><div class="brand"><span class="mark">♫</span><div><h1>溪畔 · Brookside</h1><small id="badge">Piano OMR Lab</small></div></div><a id="switch-score" href="/?score=local">打开本地曲谱</a></header>
+<main>
+<section class="transport" aria-label="播放控制"><button id="play" class="primary" disabled>▶ 播放</button><button id="stop" disabled aria-label="回到开头">↺</button><span id="clock">0:00 / 0:00</span><input id="seek" aria-label="播放进度" type="range" min="0" max="1" step="0.01" value="0" disabled><label><span class="speed-label">速度 </span><select id="speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option></select></label><select id="mode" aria-label="阅读模式"><option value="practice">练习模式</option><option value="performance">表演模式</option></select><button id="info" aria-label="曲谱信息">⋯</button></section>
+<div class="reader"><section id="score" aria-label="还原乐谱"><div class="empty">正在准备乐谱…</div></section></div>
+<nav class="pagination" aria-label="曲谱翻页"><button id="prev-page" aria-label="上一页" disabled>‹ 上一页</button><div><strong id="page-label" aria-live="polite">正在排谱</strong><span id="score-info">按屏幕自动排版</span></div><button id="next-page" aria-label="下一页" disabled>下一页 ›</button></nav>
+</main>
+<section class="keyboard-dock" aria-label="88 键钢琴"><div class="keyboard-caption"><strong>88 键钢琴</strong><span id="keyboard-hint">播放时自动翻页、同步亮键</span><span>A0 — C8</span></div><div id="keyboard"></div></section>
+<dialog id="info-dialog"><div class="dialog-heading"><h2>曲谱信息</h2><button id="close-info" aria-label="关闭曲谱信息">✕</button></div><strong id="status">正在加载曲谱…</strong><p id="detail"></p><p class="muted">播放采用本地钢琴采样。逐音符准确率仍取决于识谱结果；Swing 与结尾自由延长时值暂未演奏化应用。</p><div class="artifact-links"><a hidden target="_blank">原 PDF ↗</a><a id="download" download hidden>导出曲谱</a><a id="midi-download" download>导出 MIDI</a></div></dialog>
+<script type="module" src="/app.js"></script></body></html>

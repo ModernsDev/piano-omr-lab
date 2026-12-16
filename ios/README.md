@@ -1,0 +1,29 @@
+# 曲谱试奏 · iPad
+
+iPadOS 17+，使用 SwiftUI、PDFKit 和 WKWebView。内置《溪畔》，示例和已生成的曲谱可离线播放。
+
+## 从源码运行
+
+在仓库根目录执行以下命令。首次构建需联网下载依赖和音色。
+
+```sh
+npm ci
+npm run ipad
+open ios/PianoLab.xcodeproj
+```
+
+在 Xcode 里选择 PianoLab scheme 和 iPad 模拟器，按 ⌘R 运行。修改网页、样例或音色后重新运行 `npm run ipad`，生成的资源位于 `ios/PianoLab/Web/`。
+
+安装到自己的 iPad 时，在 `ios/Config/Signing.local.xcconfig` 填写自己的签名团队和唯一的 Bundle ID。此文件由 Git 忽略。
+
+```xcconfig
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+PRODUCT_BUNDLE_IDENTIFIER = com.example.yourpianolab
+```
+
+## 导入自己的乐谱
+
+1. 点击「导入 PDF」，选择含乐谱的页面，命名并保存到本机。
+2. 在「API 设置」填写自己的 OpenAI API Key。密钥保存在本机 Keychain，可随时移除。源码配置的模型为 `gpt-6-astra`，需账号有相应访问权限。
+3. 发起识谱后，应用逐页向 OpenAI Responses API 发送页面图片，后续页面还会附上前一页 MusicXML 的末段。这一步需要联网，会产生 API 费用。请只提交有权发送的内容。
+4. 识谱中断后可继续，已完成的页面会从本机读取。完成后对照原谱试听，可在「⋯」中分享所选页面的 PDF、MusicXML 和 MIDI。

@@ -1,0 +1,193 @@
+import createVerovioModule from 'verovio/wasm';
+import { VerovioToolkit } from 'verovio/esm';
+import { Midi } from '@tonejs/midi';
+import Soundfont from 'soundfont-player';
+const $ = id => document.getElementById(id);
+import { createKeyboard } from './keyboard.js';
+if(location.protocol==='pianolab:')document.body.classList.add('native');
+const local=new URLSearchParams(location.search).get('score')==='local';
+const project=window.pianoLabProject || (local ? {title:'本地曲谱',scoreURL:'/data/score.musicxml',pdfURL:'/data/source.pdf',badge:'MusicXML'} : null);
+const scoreUrl=project?.scoreURL || '/demo.musicxml';
+if(project){
+ document.querySelector('h1').textContent=project.title;
+ document.title=project.title+' · 曲谱试奏';
+ const pdf=document.querySelector('#info-dialog a');
+ pdf.href=project.pdfURL;
+ if(local)fetch(pdf.href,{method:'HEAD'}).then(r=>pdf.hidden=!r.ok);
+ else pdf.hidden=false;
+ if(local){$('switch-score').textContent='返回示例';$('switch-score').href='/';}
+}
+let midiUrl, pianoLoading, mode = 'practice', performanceSize = null;
+const keyboard=createKeyboard($('keyboard'),async midi=>{
+ try{await preparePiano();const voice=piano.play(midi,audio.currentTime,{gain:.72,duration:10,release:.35});return ()=>voice.stop();}
+ catch(e){$('status').textContent=`音色加载失败：${e.message}`;}
+});
+async function preparePiano(){
+ audio ||= new (window.AudioContext || window.webkitAudioContext)();await audio.resume();
+ if(piano)return;
+ if(!pianoLoading)pianoLoading=(async()=>{
+  const compressor=audio.createDynamicsCompressor();compressor.threshold.value=-18;compressor.ratio.value=3;compressor.connect(audio.destination);
+  const bus=audio.createGain();bus.gain.value=.85;bus.connect(compressor);
+  const room=audio.createConvolver(),wet=audio.createGain();wet.gain.value=.16;
+  const impulse=audio.createBuffer(2,Math.floor(audio.sampleRate*1.15),audio.sampleRate);
+  let seed=23;for(let ch=0;ch<2;ch++){const data=impulse.getChannelData(ch);for(let i=0;i<data.length;i++){seed=(1664525*seed+1013904223)>>>0;data[i]=(seed/2147483648-1)*Math.pow(1-i/data.length,3)*.32;}}
+  room.buffer=impulse;bus.connect(room);room.connect(wet);wet.connect(compressor);
+  piano=await Soundfont.instrument(audio,'/vendor/acoustic_grand_piano-mp3.js',{destination:bus,gain:.8,attack:.003,decay:.15,sustain:.85,release:.28});
+ })().catch(e=>{pianoLoading=null;throw e;});
+ await pianoLoading;
+}
+function soundNote(n,when,length){
+ // A gentle melodic emphasis and stable phrase variation preserve the written rhythm.
+ const chord=notes.filter(x=>Math.abs(x.time-n.time)<.001);
+ const melody=n.midi===Math.max(...chord.map(x=>x.midi));
+ const variation=1+.045*Math.sin(n.ticks*.071+n.midi*1.7);
+ const gain=Math.min(.95,n.velocity*(melody?1.07:.85)*variation);
+ piano.play(n.midi,when,{duration:Math.max(.045,length*.96),gain,release:n.midi<48?.34:.24});
+}
+
+let expansionMap={}, toolkit, notes = [], duration = 0, audio, piano, playing = false, offset = 0, origin = 0, rate = 1, next = 0, timer, loaded = false, highlighted = [], currentPage = 1, pageCache = new Map(), layoutSize = null;
+const fmt = n => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2,'0')}`;
+function position(){return playing ? Math.min(duration, offset + (audio.currentTime - origin)*rate) : offset;}
+function originalIds(id){return [id,...(expansionMap[id] || [])];}
+function activePage(active){
+ for(const id of active.notes || [])for(const candidate of originalIds(id)){
+  const page=toolkit.getPageWithElement(candidate);if(page>0)return page;
+ }
+ return active.page>0?active.page:currentPage;
+}
+function showPage(page){
+ if(!loaded)return;
+ currentPage=Math.max(1,Math.min(toolkit.getPageCount(),page));
+ if(!pageCache.has(currentPage))pageCache.set(currentPage,toolkit.renderToSVG(currentPage,{}));
+ const sheet=document.createElement('div');sheet.className='sheet';sheet.innerHTML=pageCache.get(currentPage);
+ $('score').replaceChildren(sheet);
+ $('page-label').textContent=`${currentPage} / ${toolkit.getPageCount()} 页`;
+ $('prev-page').disabled=currentPage===1;$('next-page').disabled=currentPage===toolkit.getPageCount();
+ $('score-info').textContent=mode==='performance'?'固定分页 · 手动翻页 · 点音符定位':'左右滑动翻页 · 点音符定位';
+}
+function layoutOptions(){
+ const rect=$('score').getBoundingClientRect(), scale=45;
+ if(mode==='performance' && performanceSize)return performanceSize;
+ return {pageWidth:Math.max(600,Math.floor(rect.width*100/scale)),pageHeight:Math.max(400,Math.floor(rect.height*100/scale)),scale,adjustPageHeight:false,breaks:'auto',footer:'none',header:'none',svgViewBox:true,pageMarginTop:25,pageMarginBottom:25,pageMarginLeft:25,pageMarginRight:25};
+}
+function reflow(force=false){
+ if(!loaded)return;
+ const options=layoutOptions(),size=`${options.pageWidth}:${options.pageHeight}`;
+ if(size===layoutSize && !force)return;
+ if(mode==='performance' && !performanceSize)performanceSize=options;
+ const anchor=$('score').querySelector('.measure')?.id;
+ toolkit.setOptions(options);toolkit.redoLayout();layoutSize=size;pageCache.clear();
+ const page=playing?activePage(toolkit.getElementsAtTime(Math.round(position()*1000))):anchor?toolkit.getPageWithElement(anchor):currentPage;
+ showPage(page>0?page:currentPage);update();
+}
+function update(follow=false){
+ const t=position();keyboard.highlight(playing?notes.filter(n=>n.time<=t && n.time+n.duration>t).map(n=>n.midi):[]);
+ $('seek').value=t;$('clock').textContent=`${fmt(t)} / ${fmt(duration)}`;
+ highlighted.forEach(el=>el.classList.remove('active'));highlighted=[];
+ if(toolkit && loaded){
+  const active=toolkit.getElementsAtTime(Math.round(t*1000));
+  if((playing && mode==='practice') || follow){const page=activePage(active);if(page!==currentPage)showPage(page);}
+  for(const id of active.notes || []){
+   const el=originalIds(id).map(original=>document.getElementById(original)).find(Boolean);
+   if(el){el.classList.add('active');highlighted.push(el);}
+  }
+ }
+}
+function turnPage(delta){
+ if(!loaded)return;
+ if(mode==='practice')pause();showPage(currentPage+delta);update();
+}
+$('prev-page').onclick=()=>turnPage(-1);$('next-page').onclick=()=>turnPage(1);
+$('info').onclick=()=>{$('info-dialog').showModal();};$('close-info').onclick=()=>$('info-dialog').close();
+document.addEventListener('keydown',e=>{
+ if($('info-dialog').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);}
+});
+$('mode').onchange=()=>{
+ mode=$('mode').value;keyboard.release();
+ document.querySelector('.keyboard-dock').hidden=mode==='performance';
+ // Capture one layout on entering performance mode. Resizing scales the same SVG pages.
+ performanceSize=null;reflow(true);
+};
+function seekToNote(id){
+ if(!loaded)return;
+ const times=originalIds(id).map(candidate=>toolkit.getTimeForElement(candidate)).filter(t=>Number.isFinite(t)&&t>=0);
+ const now=position()*1000;
+ const target=times.length?times.reduce((a,b)=>Math.abs(b-now)<Math.abs(a-now)?b:a):toolkit.getTimeForElement(id);
+ if(!Number.isFinite(target)||target<0)return;
+ const resume=playing;pause();offset=Math.max(0,Math.min(duration,target/1000));update();
+ if(resume)play();
+}
+let swipe;
+$('score').addEventListener('pointerdown',e=>{if(e.isPrimary)swipe={x:e.clientX,y:e.clientY,id:e.pointerId};});
+$('score').addEventListener('pointerup',e=>{
+ if(!swipe||e.pointerId!==swipe.id)return;
+ const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;swipe=null;
+ if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5){turnPage(dx<0?1:-1);return;}
+ if(Math.hypot(dx,dy)>12)return;
+ const note=e.target.closest('.note');if(note?.id)seekToNote(note.id);
+});
+$('score').addEventListener('pointercancel',()=>{swipe=null;});
+let layoutTimer;new ResizeObserver(()=>{clearTimeout(layoutTimer);layoutTimer=setTimeout(reflow,160);}).observe($('score'));
+function pause(){if(playing)offset=position();playing=false;clearInterval(timer);piano?.stop();$('play').textContent='▶ 播放'; update();}
+async function play(){
+ if(playing){pause();return;}
+ $('play').disabled=true;
+
+ try {
+  if(!piano)$('play').textContent='加载音色…';await preparePiano();
+  if(!loaded)return;
+  if(offset>=duration)offset=0;
+  origin=audio.currentTime;playing=true;
+  next=notes.findIndex(n=>n.time>=offset);if(next<0)next=notes.length;
+  // Resume sustained notes intersecting the seek position.
+  for(const n of notes)if(n.time<offset && n.time+n.duration>offset)soundNote(n,audio.currentTime,(n.time+n.duration-offset)/rate);
+  $('play').textContent='Ⅱ 暂停';
+  const tick=()=>{
+   const t=position();
+   while(next<notes.length && notes[next].time<=t+0.18*rate){const n=notes[next++];soundNote(n,Math.max(audio.currentTime,origin+(n.time-offset)/rate),n.duration/rate);}
+   update();if(t>=duration){pause();offset=duration;update();}
+  };tick();timer=setInterval(tick,25);
+ }catch(e){pause();$('status').textContent=`播放失败：${e.message}`;}finally{$('play').disabled=!loaded;}
+}
+$('play').onclick=play;
+$('stop').onclick=()=>{pause();offset=0;showPage(1);update(true);};
+$('seek').oninput=()=>{const target=Number($('seek').value);pause();offset=target;update(true);};
+$('speed').onchange=()=>{const resume=playing;pause();rate=Number($('speed').value);if(resume)play();};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();keyboard.release();}});
+async function load(){
+ pause();loaded=false;
+ $('badge').textContent=project?.badge || (project?'AI 识谱':'Piano OMR Lab · 原创示例');
+ $('detail').textContent=project?.pages ? `来源 PDF 第 ${project.pages.join('、')} 页 · 识谱结果请对照原谱试听核对。` : (local?'本机文件 data/score.musicxml':'溪畔 · Brookside — 3/4 拍双手练习曲');
+ $('score').innerHTML='<div class="empty">正在排版乐谱…</div>';
+ try {
+ const xml=await fetch(scoreUrl,{cache:'no-store'}).then(r=>{if(!r.ok)throw Error(local && r.status===404?'请先将乐谱保存为 data/score.musicxml 或完成 PDF 识谱':'曲谱文件读取失败');return r.text();});
+ toolkit ||= new VerovioToolkit(await createVerovioModule());
+
+ toolkit.setOptions({inputFrom:'musicxml',...layoutOptions()});
+ // Audiveris repeats beam tags on every chord tone. Verovio expects them only on the chord head.
+ // Normalize display input only; keep raw MusicXML, pitches, durations and voices unchanged.
+ const documentXml=new DOMParser().parseFromString(xml,'application/xml');
+ for(const note of documentXml.querySelectorAll('note')){
+  if(note.querySelector(':scope > chord'))for(const beam of note.querySelectorAll(':scope > beam'))beam.remove();
+ }
+ if(!toolkit.loadData(new XMLSerializer().serializeToString(documentXml)))throw Error('无法解析识别生成的 MusicXML');
+ const base64=toolkit.renderToMIDI();
+ expansionMap=toolkit.renderToExpansionMap();
+ const midi=new Midi(Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer);
+ if(midiUrl)URL.revokeObjectURL(midiUrl);
+ midiUrl=URL.createObjectURL(new Blob([midi.toArray()],{type:'audio/midi'}));
+ $('midi-download').href=midiUrl;$('midi-download').download='score.mid';
+ if(window.webkit?.messageHandlers?.exportMIDI)$('midi-download').onclick=e=>{e.preventDefault();window.webkit.messageHandlers.exportMIDI.postMessage(base64);};
+ $('download').href=scoreUrl;
+ notes=midi.tracks.flatMap(t=>t.notes).sort((a,b)=>a.time-b.time); duration=midi.duration;
+ if(!notes.length || !Number.isFinite(duration) || duration<=0)throw Error('识谱结果未生成可播放音符');
+ loaded=true;offset=0;pageCache.clear();layoutSize=null;reflow();
+ $('play').disabled=false;$('stop').disabled=false;$('seek').disabled=false;$('seek').max=duration;$('download').hidden=false;
+ $('status').textContent='曲谱已就绪 · 原声钢琴采样';update();
+ window.__pianoLab={get mode(){return mode},get page(){return currentPage},get pages(){return toolkit?.getPageCount()},get tempos(){return midi.header.tempos},get notes(){return notes.length},get duration(){return duration},get playing(){return playing},get position(){return position()},get audioState(){return audio?.state},get toolkit(){return toolkit},get audio(){return audio},get piano(){return piano}};
+ }catch(e){$('status').textContent=`加载失败：${e.message}`;const message=document.createElement('div');message.className='empty';message.textContent=`曲谱加载失败：${e.message}。请返回项目重试。`;$('score').replaceChildren(message);}
+}
+load();
+
+window.pianoLabPause=()=>{pause();keyboard.release();};
