@@ -34,7 +34,7 @@ function soundNote(n,when,elapsed=0){
  if(duration<=0)return;
  piano.play(n.midi,when+(elapsed?0:n.delay),{duration:Math.max(.035,duration),gain:n.gain,release:n.release,offset:elapsed/rate});
 }
-let scoreTime,playTime;
+let scoreTime,playTime,selectedNote;
 let expansionMap={}, toolkit, notes = [], duration = 0, audio, piano, playing = false, offset = 0, origin = 0, rate = 1, next = 0, timer, loaded = false, highlighted = [], currentPage = 1, pageCache = new Map(), layoutSize = null;
 const fmt = n => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2,'0')}`;
 function position(){return playing ? Math.min(duration, offset + (audio.currentTime - origin)*rate) : offset;}
@@ -53,7 +53,7 @@ function showPage(page){
  $('score').replaceChildren(sheet);
  $('page-label').textContent=`${currentPage} / ${toolkit.getPageCount()} 页`;
  $('prev-page').disabled=currentPage===1;$('next-page').disabled=currentPage===toolkit.getPageCount();
- $('score-info').textContent=mode==='performance'?'固定分页 · 手动翻页 · 点音符定位':'左右滑动翻页 · 点音符定位';
+ $('score-info').textContent=mode==='performance'?'固定分页 · 手动翻页 · 点音符定位':'左右滑动翻页 · 暂停时点音符查琴键';
 }
 function layoutOptions(){
  const rect=$('score').getBoundingClientRect(), scale=45;
@@ -65,7 +65,7 @@ function reflow(force=false){
  const options=layoutOptions(),size=`${options.pageWidth}:${options.pageHeight}`;
  if(size===layoutSize && !force)return;
  if(mode==='performance' && !performanceSize)performanceSize=options;
- const anchor=$('score').querySelector('.measure')?.id;
+ const anchor=selectedNote || $('score').querySelector('.measure')?.id;
  toolkit.setOptions(options);toolkit.redoLayout();layoutSize=size;pageCache.clear();
  const page=playing?activePage(toolkit.getElementsAtTime(Math.round(scoreTime(position())*1000))):anchor?toolkit.getPageWithElement(anchor):currentPage;
  showPage(page>0?page:currentPage);update();
@@ -77,14 +77,19 @@ function update(follow=false){
  if(toolkit && loaded){
   const active=toolkit.getElementsAtTime(Math.round(scoreTime(t)*1000));
   if((playing && mode==='practice') || follow){const page=activePage(active);if(page!==currentPage)showPage(page);}
-  for(const id of active.notes || []){
+  for(const id of selectedNote?[selectedNote]:active.notes || []){
    const el=originalIds(id).map(original=>document.getElementById(original)).find(Boolean);
    if(el){el.classList.add('active');highlighted.push(el);}
   }
  }
 }
+function selectNote(id){
+ selectedNote=id;
+ keyboard.select(id?toolkit.getMIDIValuesForElement(id).pitch:null);
+}
 function turnPage(delta){
  if(!loaded)return;
+ selectNote(null);
  if(mode==='practice')pause();showPage(currentPage+delta);update();
 }
 $('prev-page').onclick=()=>turnPage(-1);$('next-page').onclick=()=>turnPage(1);
@@ -94,19 +99,31 @@ document.addEventListener('keydown',e=>{
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();turnPage(e.key==='ArrowRight'?1:-1);}
 });
 $('mode').onchange=()=>{
- mode=$('mode').value;keyboard.release();
+ mode=$('mode').value;keyboard.release();selectNote(null);
  document.querySelector('.keyboard-dock').hidden=mode==='performance';
  // Capture one layout on entering performance mode. Resizing scales the same SVG pages.
  performanceSize=null;reflow(true);
 };
 function seekToNote(id){
  if(!loaded)return;
+ if(!playing && mode==='practice')selectNote(id);
  const times=originalIds(id).map(candidate=>toolkit.getTimeForElement(candidate)).filter(t=>Number.isFinite(t)&&t>=0);
  const now=scoreTime(position())*1000;
  const target=times.length?times.reduce((a,b)=>Math.abs(b-now)<Math.abs(a-now)?b:a):toolkit.getTimeForElement(id);
- if(!Number.isFinite(target)||target<0)return;
- const resume=playing;pause();offset=Math.max(0,Math.min(duration,playTime(target/1000)));update();
+ if(!Number.isFinite(target)||target<0){update();return;}
+ const resume=playing;if(resume)pause();offset=Math.max(0,Math.min(duration,playTime(target/1000)));update();
  if(resume)play();
+}
+function tappedNote(e){
+ const note=e.target.closest('.note');
+ if(note || playing || mode!=='practice' || e.target.closest('.rest'))return note;
+ let nearest,distance=e.pointerType==='touch'?18:10;
+ for(const head of $('score').querySelectorAll('.notehead')){
+  const r=head.getBoundingClientRect();
+  const d=Math.hypot(e.clientX-r.x-r.width/2,e.clientY-r.y-r.height/2);
+  if(d<distance){nearest=head;distance=d;}
+ }
+ return nearest?.closest('.note');
 }
 let swipe;
 $('score').addEventListener('pointerdown',e=>{if(e.isPrimary)swipe={x:e.clientX,y:e.clientY,id:e.pointerId};});
@@ -115,7 +132,7 @@ $('score').addEventListener('pointerup',e=>{
  const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;swipe=null;
  if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5){turnPage(dx<0?1:-1);return;}
  if(Math.hypot(dx,dy)>12)return;
- const note=e.target.closest('.note');if(note?.id)seekToNote(note.id);
+ const note=tappedNote(e);if(note?.id)seekToNote(note.id);
 });
 $('score').addEventListener('pointercancel',()=>{swipe=null;});
 let layoutTimer;new ResizeObserver(()=>{clearTimeout(layoutTimer);layoutTimer=setTimeout(reflow,160);}).observe($('score'));
@@ -128,7 +145,7 @@ async function play(){
   if(!piano)$('play').textContent='加载音色…';await preparePiano();
   if(!loaded)return;
   if(offset>=duration)offset=0;
-  origin=audio.currentTime;playing=true;
+  selectNote(null);origin=audio.currentTime;playing=true;
   next=notes.findIndex(n=>n.time>=offset);if(next<0)next=notes.length;
   // Resume sustained notes intersecting the seek position.
   for(const n of notes)if(n.time<offset && n.time+n.duration>offset)soundNote(n,audio.currentTime,offset-n.time);
@@ -141,8 +158,8 @@ async function play(){
  }catch(e){pause();$('status').textContent=`播放失败：${e.message}`;}finally{$('play').disabled=!loaded;}
 }
 $('play').onclick=play;
-$('stop').onclick=()=>{pause();offset=0;showPage(1);update(true);};
-$('seek').oninput=()=>{const target=Number($('seek').value);pause();offset=target;update(true);};
+$('stop').onclick=()=>{selectNote(null);pause();offset=0;showPage(1);update(true);};
+$('seek').oninput=()=>{const target=Number($('seek').value);selectNote(null);pause();offset=target;update(true);};
 $('speed').onchange=()=>{const resume=playing;pause();rate=Number($('speed').value);if(resume)play();};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();keyboard.release();}});
 async function load(){

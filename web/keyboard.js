@@ -1,6 +1,11 @@
 export function createKeyboard(container, onPress) {
  const keys=new Map(), held=new Map();
  const names=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+ const hint=document.getElementById('keyboard-hint');
+ const prompt='暂停时点谱上的音符，查看对应琴键';
+ hint.textContent=prompt;
+ hint.setAttribute('aria-live','polite');
+ let selected;
  let white=0;
  for(let midi=21;midi<=108;midi++){
   const black=[1,3,6,8,10].includes(midi%12), key=document.createElement('button');
@@ -20,6 +25,14 @@ export function createKeyboard(container, onPress) {
   key.onkeydown=async e=>{if((e.key==='Enter'||e.key===' ')&&!e.repeat){e.preventDefault();const stop=await onPress(midi);setTimeout(()=>stop?.(),500);}};
  }
  return {
+  select(midi){
+   selected?.removeAttribute('aria-current');
+   selected=keys.get(midi);
+   if(!selected){hint.textContent=midi===null?prompt:'该音不在 88 键范围内';return;}
+   selected.setAttribute('aria-current','true');
+   const flat=selected.classList.contains('black')?` / ${names[midi%12+1]}♭${Math.floor(midi/12)-1}`:'';
+   hint.textContent=selected.getAttribute('aria-label')+flat;
+  },
   highlight(pitches){const active=new Set(pitches);for(const [midi,key] of keys)key.classList.toggle('sounding',active.has(midi));},
   release(){for(const token of held.values()){token.stop?.();token.key.classList.remove('pressed');}held.clear();}
  };

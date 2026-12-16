@@ -6,6 +6,6 @@
 <div class="reader"><section id="score" aria-label="还原乐谱"><div class="empty">正在准备乐谱…</div></section></div>
 <nav class="pagination" aria-label="曲谱翻页"><button id="prev-page" aria-label="上一页" disabled>‹ 上一页</button><div><strong id="page-label" aria-live="polite">正在排谱</strong><span id="score-info">按屏幕自动排版</span></div><button id="next-page" aria-label="下一页" disabled>下一页 ›</button></nav>
 </main>
-<section class="keyboard-dock" aria-label="88 键钢琴"><div class="keyboard-caption"><strong>88 键钢琴</strong><span id="keyboard-hint">播放时自动翻页、同步亮键</span><span>A0 — C8</span></div><div id="keyboard"></div></section>
+<section class="keyboard-dock" aria-label="88 键钢琴"><div class="keyboard-caption"><strong>88 键钢琴</strong><span id="keyboard-hint">暂停时点谱上的音符，查看对应琴键</span><span>A0 — C8</span></div><div id="keyboard"></div></section>
 <dialog id="info-dialog"><div class="dialog-heading"><h2>曲谱信息</h2><button id="close-info" aria-label="关闭曲谱信息">✕</button></div><strong id="status">正在加载曲谱…</strong><p id="detail"></p><p class="muted">播放采用本地钢琴采样，按声部和谱面力度调整触键与余音。导出的 MIDI 保留原有节奏和力度。</p><div class="artifact-links"><a hidden target="_blank">原 PDF ↗</a><a id="download" download hidden>导出曲谱</a><a id="midi-download" download>导出 MIDI</a></div></dialog>
 <script type="module" src="/app.js"></script></body></html>
