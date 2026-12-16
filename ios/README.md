@@ -1,6 +1,8 @@
 # 曲谱试奏 · iPad
 
-iPadOS 17+，使用 SwiftUI、PDFKit 和 WKWebView。内置《溪畔》，示例和已生成的曲谱可离线播放。
+iPadOS 17+。打开内置《溪畔》或已生成的曲谱，直接进入离线练习。点音符试听，切到「表演」可收起琴键。点「原谱」暂停播放并查阅 PDF，关闭后可从原位置继续。
+
+曲谱库、播放控件和琴键使用 SwiftUI 与 UIKit，原谱使用 PDFKit，排谱和钢琴音频通过 WKWebView 运行。
 
 ## 从源码运行
 
@@ -36,4 +38,4 @@ python3 tools/pack_score.py "data/projects/曲名"
 1. 点击「导入曲谱」，打开 PDF，选择含乐谱的页面，命名并保存到本机。
 2. 在「API 设置」填写自己的 OpenAI API Key。密钥保存在本机 Keychain，可随时移除。源码配置的模型为 `gpt-6-astra`，需账号有相应访问权限。
 3. 发起识谱后，应用逐页向 OpenAI Responses API 发送页面图片，后续页面还会附上前一页 MusicXML 的末段。这一步需要联网，会产生 API 费用。请只提交有权发送的内容。
-4. 识谱中断后可继续，已完成的页面会从本机读取。完成后对照原谱试听，可在「⋯」中分享所选页面的 PDF、MusicXML 和 MIDI。
+4. 识谱中断后可继续，已完成的页面会从本机读取。完成后自动进入练习。点「原谱」可查看和分享所选页面的 PDF，点「⋯」可导出 MusicXML 和 MIDI。
