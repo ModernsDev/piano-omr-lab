@@ -12,11 +12,12 @@ struct PianoLabApp: App {
 }
 
 
-struct ScoreProject: Identifiable, Codable {
+struct ScoreProject: Identifiable, Codable, Hashable {
     let id: UUID
     let name: String
     let originalPages: [Int]
     let createdAt: Date
+    var formatVersion: Int?
     var folder: URL { projectRoot.appendingPathComponent(id.uuidString, isDirectory: true) }
     var pdfURL: URL { folder.appendingPathComponent("source.pdf") }
     var scoreURL: URL { folder.appendingPathComponent("score.musicxml") }
@@ -35,6 +36,13 @@ private struct PDFImport: Identifiable {
 }
 
 private struct ProjectLibrary: View {
+    private enum Route: Hashable {
+        case demo, project(ScoreProject)
+    }
+
+    @State private var path: [Route] = []
+    @State private var readingPackage = false
+    @State private var update: ScorePackage?
     @State private var projects: [ScoreProject] = []
     @State private var importing = false
     @State private var showingSettings = false
@@ -43,32 +51,26 @@ private struct ProjectLibrary: View {
     private let columns = [GridItem(.adaptive(minimum: 280), spacing: 20)]
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     HStack {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("我的曲谱").font(.largeTitle.bold())
-                            Text("导入 PDF，选择需要练习的页面。").foregroundStyle(.secondary)
+                            Text("导入 .pianolab 直接播放，或从 PDF 识谱。").foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button { showingSettings = true } label: { Label("API 设置", systemImage: "gearshape") }.buttonStyle(.bordered).controlSize(.large)
                         Button { importing = true } label: {
-                            Label("导入 PDF", systemImage: "plus")
+                            Label("导入曲谱", systemImage: "plus")
                         }.buttonStyle(.borderedProminent).controlSize(.large)
                     }
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                        NavigationLink {
-                            PianoView().modifier(ScoreBackNavigation()).navigationTitle("溪畔 · Brookside")
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbar(.visible, for: .navigationBar)
-                        } label: {
+                        NavigationLink(value: Route.demo) {
                             projectCard("溪畔 · Brookside", detail: "内置示例 · 离线播放", symbol: "music.note.list")
                         }.buttonStyle(.plain)
                         ForEach(projects) { project in
-                            NavigationLink {
-                                ImportedProjectView(project: project)
-                            } label: {
+                            NavigationLink(value: Route.project(project)) {
                                 projectCard(project.name, detail: "\(project.originalPages.count) 页 · \(project.isReady ? "可播放" : "待识谱")", symbol: "doc.richtext")
                             }.buttonStyle(.plain)
                         }
@@ -77,9 +79,29 @@ private struct ProjectLibrary: View {
             }
             .background(Color(red: 0.95, green: 0.96, blue: 0.94))
             .toolbar(.hidden, for: .navigationBar)
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+            .disabled(readingPackage)
+            .overlay {
+                if readingPackage {
+                    ProgressView("正在导入曲谱…").padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .demo:
+                    PianoView().modifier(ScoreBackNavigation()).navigationTitle("溪畔 · Brookside")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(.visible, for: .navigationBar)
+                case .project(let project):
+                    ImportedProjectView(project: project)
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, UTType(exportedAs: "dev.moderns.pianolab.score")]) { result in
                 do {
                     let url = try result.get()
+                    if url.pathExtension.lowercased() == "pianolab" {
+                        openPackage(url)
+                        return
+                    }
                     let accessible = url.startAccessingSecurityScopedResource()
                     defer { if accessible { url.stopAccessingSecurityScopedResource() } }
                     let data = try Data(contentsOf: url)
@@ -96,11 +118,51 @@ private struct ProjectLibrary: View {
                 }
             }
             .onAppear { loadProjects() }
+            .onOpenURL(perform: openPackage)
+            .alert("更新曲谱？", isPresented: Binding(get: { update != nil }, set: { if !$0 { update = nil } }), presenting: update) { package in
+                Button("取消", role: .cancel) {}
+                Button("更新", role: .destructive) { install(package, replacing: true) }
+            } message: { package in
+                let current = projects.first { $0.id == package.project.id }?.name ?? package.project.name
+                Text("将用《\(package.project.name)》替换本机的《\(current)》及其原 PDF。")
+            }
             .sheet(isPresented: $showingSettings) { APISettingsView() }
             .alert("曲谱项目", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好的", role: .cancel) { error = nil }
             } message: { Text(error ?? "") }
         }
+    }
+
+    private func openPackage(_ url: URL) {
+        guard !readingPackage, update == nil, draft == nil else {
+            error = "请完成当前导入后再打开另一份曲谱。"
+            return
+        }
+        path = []
+        showingSettings = false
+        importing = false
+        readingPackage = true
+        Task {
+            defer { readingPackage = false }
+            do {
+                let package = try await Task.detached(priority: .userInitiated) { try ScorePackage.read(url) }.value
+                if FileManager.default.fileExists(atPath: package.project.folder.path) {
+                    update = package
+                } else {
+                    install(package, replacing: false)
+                }
+            } catch { self.error = "无法导入曲谱：\(error.localizedDescription)" }
+        }
+    }
+
+    private func install(_ package: ScorePackage, replacing: Bool) {
+        do {
+            try package.install(replacing: replacing)
+            let project = package.project
+            projects.removeAll { $0.id == project.id }
+            projects.insert(project, at: 0)
+            path = [.project(project)]
+        } catch { self.error = "无法保存曲谱：\(error.localizedDescription)" }
     }
 
     private func projectCard(_ name: String, detail: String, symbol: String) -> some View {
@@ -348,7 +410,7 @@ final class PianoController: UIViewController, WKNavigationDelegate, WKUIDelegat
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.websiteDataStore = .nonPersistent()
         if let project {
-            let config: [String: Any] = ["title": project.name, "scoreURL": "/projects/\(project.id.uuidString)/score.musicxml", "pdfURL": "/projects/\(project.id.uuidString)/source.pdf", "pages": project.originalPages]
+            let config: [String: Any] = ["title": project.name, "badge": project.formatVersion == nil ? "AI 识谱" : "导入曲谱", "scoreURL": "/projects/\(project.id.uuidString)/score.musicxml", "pdfURL": "/projects/\(project.id.uuidString)/source.pdf", "pages": project.originalPages]
             if let data = try? JSONSerialization.data(withJSONObject: config), let json = String(data: data, encoding: .utf8) {
                 configuration.userContentController.addUserScript(WKUserScript(source: "window.pianoLabProject = \(json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
