@@ -34,7 +34,8 @@ function soundNote(n,when,elapsed=0){
  if(duration<=0)return;
  piano.play(n.midi,when+(elapsed?0:n.delay),{duration:Math.max(.035,duration),gain:n.gain,release:n.release,offset:elapsed/rate});
 }
-let scoreTime,playTime,selectedNote;
+let scoreTime,playTime,selectedNote,preview=[];
+const noteGroups=new Map();
 let expansionMap={}, toolkit, notes = [], duration = 0, audio, piano, playing = false, offset = 0, origin = 0, rate = 1, next = 0, timer, loaded = false, highlighted = [], currentPage = 1, pageCache = new Map(), layoutSize = null;
 const fmt = n => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2,'0')}`;
 function position(){return playing ? Math.min(duration, offset + (audio.currentTime - origin)*rate) : offset;}
@@ -53,7 +54,7 @@ function showPage(page){
  $('score').replaceChildren(sheet);
  $('page-label').textContent=`${currentPage} / ${toolkit.getPageCount()} 页`;
  $('prev-page').disabled=currentPage===1;$('next-page').disabled=currentPage===toolkit.getPageCount();
- $('score-info').textContent=mode==='performance'?'固定分页 · 手动翻页 · 点音符定位':'左右滑动翻页 · 暂停时点音符查琴键';
+ $('score-info').textContent=mode==='performance'?'固定分页 · 手动翻页 · 点音符定位':'左右滑动翻页 · 暂停时点音符试听';
 }
 function layoutOptions(){
  const rect=$('score').getBoundingClientRect(), scale=45;
@@ -65,7 +66,7 @@ function reflow(force=false){
  const options=layoutOptions(),size=`${options.pageWidth}:${options.pageHeight}`;
  if(size===layoutSize && !force)return;
  if(mode==='performance' && !performanceSize)performanceSize=options;
- const anchor=selectedNote || $('score').querySelector('.measure')?.id;
+ const anchor=selectedNote?.id || $('score').querySelector('.measure')?.id;
  toolkit.setOptions(options);toolkit.redoLayout();layoutSize=size;pageCache.clear();
  const page=playing?activePage(toolkit.getElementsAtTime(Math.round(scoreTime(position())*1000))):anchor?toolkit.getPageWithElement(anchor):currentPage;
  showPage(page>0?page:currentPage);update();
@@ -77,15 +78,28 @@ function update(follow=false){
  if(toolkit && loaded){
   const active=toolkit.getElementsAtTime(Math.round(scoreTime(t)*1000));
   if((playing && mode==='practice') || follow){const page=activePage(active);if(page!==currentPage)showPage(page);}
-  for(const id of selectedNote?[selectedNote]:active.notes || []){
+  for(const id of selectedNote?.ids ?? active.notes ?? []){
    const el=originalIds(id).map(original=>document.getElementById(original)).find(Boolean);
    if(el){el.classList.add('active');highlighted.push(el);}
   }
  }
 }
-function selectNote(id){
- selectedNote=id;
- keyboard.select(id?toolkit.getMIDIValuesForElement(id).pitch:null);
+async function selectNote(id){
+ for(const voice of preview)voice.stop(.045);
+ const voices=preview=[];
+ if(!id){selectedNote=null;keyboard.select(null);return;}
+ const ids=noteGroups.get(id)??[id];
+ selectedNote={id,ids};
+ const pitch=noteId=>toolkit.getMIDIValuesForElement(noteId).pitch;
+ const pitches=[...new Set(ids.map(pitch))].filter(m=>m>=21 && m<=108).sort((a,b)=>a-b);
+ keyboard.select(pitch(id),pitches);
+ if(!pitches.length)return;
+ try{
+  await preparePiano();
+  if(voices!==preview)return;
+  const when=audio.currentTime,gain=.78/Math.sqrt(pitches.length);
+  for(const midi of pitches)voices.push(piano.play(midi,when,{gain,duration:.8,release:.35}));
+ }catch(e){if(voices===preview)$('keyboard-hint').textContent=`试听失败：${e.message}`;}
 }
 function turnPage(delta){
  if(!loaded)return;
@@ -136,7 +150,7 @@ $('score').addEventListener('pointerup',e=>{
 });
 $('score').addEventListener('pointercancel',()=>{swipe=null;});
 let layoutTimer;new ResizeObserver(()=>{clearTimeout(layoutTimer);layoutTimer=setTimeout(reflow,160);}).observe($('score'));
-function pause(){if(playing)offset=position();playing=false;clearInterval(timer);piano?.stop();$('play').textContent='▶ 播放'; update();}
+function pause(){if(playing)offset=position();playing=false;clearInterval(timer);preview=[];piano?.stop();$('play').textContent='▶ 播放'; update();}
 async function play(){
  if(playing){pause();return;}
  $('play').disabled=true;
@@ -181,6 +195,9 @@ async function load(){
  if(!toolkit.loadData(new XMLSerializer().serializeToString(documentXml)))throw Error('无法解析识别生成的 MusicXML');
  const base64=toolkit.renderToMIDI();
  expansionMap=toolkit.renderToExpansionMap();
+ for(const {on} of toolkit.renderToTimemap()){
+  for(const id of on??[])noteGroups.set(id,on);
+ }
  const midi=new Midi(Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer);
  if(midiUrl)URL.revokeObjectURL(midiUrl);
  midiUrl=URL.createObjectURL(new Blob([midi.toArray()],{type:'audio/midi'}));

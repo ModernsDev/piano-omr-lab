@@ -3,7 +3,7 @@
 body.native header{display:none}
 
 #keyboard-hint{font-size:13px;font-weight:500;color:#fff}
-.key[aria-current=true]{background:#ffb548;border-color:#b56513;color:#432704}
+.key.selected{background:#ffb548;border-color:#b56513;color:#432704}
 .key[aria-current=true]::before{content:"";position:absolute;bottom:25%;width:7px;height:7px;border-radius:50%;background:#432704}
 
 .sheet .note{cursor:pointer}.sheet svg{user-select:none;-webkit-user-select:none}#mode{max-width:112px;flex:none}@media(max-width:800px){.transport{gap:6px}.transport .primary{min-width:78px;padding-inline:10px}#mode{max-width:100px}}
