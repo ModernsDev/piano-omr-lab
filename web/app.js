@@ -35,7 +35,37 @@ function soundNote(n,when,elapsed=0){
  piano.play(n.midi,when+(elapsed?0:n.delay),{duration:Math.max(.035,duration),gain:n.gain,release:n.release,offset:elapsed/rate});
 }
 let scoreTime,playTime,selectedNote,preview=[];
-const noteGroups=new Map();
+const noteGroups=new Map(),frames=[];
+function pitch(id){return toolkit.getMIDIValuesForElement(id).pitch;}
+function noteFrame(notes,held){
+ const attacks=new Set(),sustained=new Set();
+ for(const id of notes)(held.has(id)?sustained:attacks).add(pitch(id));
+ for(const midi of attacks)sustained.delete(midi);
+ return {notes,held,attacks,sustained};
+}
+function indexNotes({mei,events}){
+ const ties=new Map();
+ for(const tie of mei.querySelectorAll('tie[startid][endid]')){
+  ties.set(tie.getAttribute('endid').slice(1),tie.getAttribute('startid').slice(1));
+ }
+ const original=id=>expansionMap[id]?.[0]??id;
+ const down=new Set();
+ let fresh=new Set();
+ for(const {on=[],off=[],tstamp} of events){
+  for(const id of off)down.delete(id);
+  if(on.length){
+   const released=new Set(off.map(original));
+   fresh=new Set(on.filter(id=>!released.has(ties.get(original(id)))));
+   for(const id of on)down.add(id);
+  }
+  if(!on.length && !off.length)continue;
+  const ids=[...down].reverse();
+  const frame=noteFrame(ids,new Set(ids.filter(id=>!fresh.has(id))));
+  frame.tstamp=tstamp;
+  frames.push(frame);
+  for(const id of on)noteGroups.set(id,frame);
+ }
+}
 let expansionMap={}, toolkit, notes = [], duration = 0, audio, piano, playing = false, offset = 0, origin = 0, rate = 1, next = 0, timer, loaded = false, highlighted = [], currentPage = 1, pageCache = new Map(), layoutSize = null;
 const fmt = n => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2,'0')}`;
 function position(){return playing ? Math.min(duration, offset + (audio.currentTime - origin)*rate) : offset;}
@@ -68,31 +98,38 @@ function reflow(force=false){
  if(mode==='performance' && !performanceSize)performanceSize=options;
  const anchor=selectedNote?.id || $('score').querySelector('.measure')?.id;
  toolkit.setOptions(options);toolkit.redoLayout();layoutSize=size;pageCache.clear();
- const page=playing?activePage(toolkit.getElementsAtTime(Math.round(scoreTime(position())*1000))):anchor?toolkit.getPageWithElement(anchor):currentPage;
+ const page=playing?activePage(activeAt(position())):anchor?toolkit.getPageWithElement(anchor):currentPage;
  showPage(page>0?page:currentPage);update();
 }
+function activeAt(t){
+ const ms=Math.round(scoreTime(t)*1000);
+ const frame=frames.findLast(f=>f.tstamp<=ms);
+ if(frame?.notes.length)return frame;
+ return {notes:[],page:toolkit.getElementsAtTime(ms).page};
+}
 function update(follow=false){
- const t=position();keyboard.highlight(playing?notes.filter(n=>n.time<=t && n.time+n.duration>t).map(n=>n.midi):[]);
+ const t=position();
  $('seek').value=t;$('clock').textContent=`${fmt(t)} / ${fmt(duration)}`;
- highlighted.forEach(el=>el.classList.remove('active'));highlighted=[];
+ highlighted.forEach(el=>el.classList.remove('active','held'));highlighted=[];
  if(toolkit && loaded){
-  const active=toolkit.getElementsAtTime(Math.round(scoreTime(t)*1000));
+  const active=selectedNote?.frame??activeAt(t);
   if((playing && mode==='practice') || follow){const page=activePage(active);if(page!==currentPage)showPage(page);}
-  for(const id of selectedNote?.ids ?? active.notes ?? []){
+  for(const id of active.notes){
    const el=originalIds(id).map(original=>document.getElementById(original)).find(Boolean);
-   if(el){el.classList.add('active');highlighted.push(el);}
+   if(el){el.classList.add(active.held.has(id)?'held':'active');highlighted.push(el);}
   }
+  const visible=playing || selectedNote || (t>0 && t<duration && highlighted.length>0);
+  keyboard.highlight(visible && !selectedNote?active.attacks:undefined,visible?active.sustained:undefined);
  }
 }
-async function selectNote(id){
+async function selectNote(id,group){
  for(const voice of preview)voice.stop(.045);
  const voices=preview=[];
  if(!id){selectedNote=null;keyboard.select(null);return;}
- const ids=noteGroups.get(id)??[id];
- selectedNote={id,ids};
- const pitch=noteId=>toolkit.getMIDIValuesForElement(noteId).pitch;
- const pitches=[...new Set(ids.map(pitch))].filter(m=>m>=21 && m<=108).sort((a,b)=>a-b);
- keyboard.select(pitch(id),pitches);
+ const frame=group??noteFrame([id],new Set());
+ selectedNote={id,frame};
+ const pitches=[...frame.attacks].filter(m=>m>=21 && m<=108).sort((a,b)=>a-b);
+ keyboard.select(pitch(id),pitches,frame.sustained);
  if(!pitches.length)return;
  try{
   await preparePiano();
@@ -120,10 +157,11 @@ $('mode').onchange=()=>{
 };
 function seekToNote(id){
  if(!loaded)return;
- if(!playing && mode==='practice')selectNote(id);
- const times=originalIds(id).map(candidate=>toolkit.getTimeForElement(candidate)).filter(t=>Number.isFinite(t)&&t>=0);
  const now=scoreTime(position())*1000;
- const target=times.length?times.reduce((a,b)=>Math.abs(b-now)<Math.abs(a-now)?b:a):toolkit.getTimeForElement(id);
+ const group=originalIds(id).map(candidate=>noteGroups.get(candidate)).filter(Boolean)
+  .reduce((a,b)=>!a||Math.abs(b.tstamp-now)<Math.abs(a.tstamp-now)?b:a,null);
+ if(!playing && mode==='practice')selectNote(id,group);
+ const target=group?.tstamp??toolkit.getTimeForElement(id);
  if(!Number.isFinite(target)||target<0){update();return;}
  const resume=playing;if(resume)pause();offset=Math.max(0,Math.min(duration,playTime(target/1000)));update();
  if(resume)play();
@@ -195,9 +233,8 @@ async function load(){
  if(!toolkit.loadData(new XMLSerializer().serializeToString(documentXml)))throw Error('无法解析识别生成的 MusicXML');
  const base64=toolkit.renderToMIDI();
  expansionMap=toolkit.renderToExpansionMap();
- for(const {on} of toolkit.renderToTimemap()){
-  for(const id of on??[])noteGroups.set(id,on);
- }
+ const score={mei:new DOMParser().parseFromString(toolkit.getMEI(),'application/xml'),events:toolkit.renderToTimemap({includeMeasures:true})};
+ indexNotes(score);
  const midi=new Midi(Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer);
  if(midiUrl)URL.revokeObjectURL(midiUrl);
  midiUrl=URL.createObjectURL(new Blob([midi.toArray()],{type:'audio/midi'}));
@@ -208,7 +245,7 @@ async function load(){
  const reportUrl=!interpretation&&project?.reportURL;
  const report=reportUrl?await fetch(reportUrl).then(r=>{if(!r.ok)throw Error('演奏标记读取失败');return r.json();}):null;
  const swing=report?.other_markings.find(m=>m.kind==='swing');
- ({notes,scoreTime,playTime}=arrange(midi,toolkit,expansionMap,swing,interpretation));
+ ({notes,scoreTime,playTime}=arrange(midi,score,expansionMap,swing,interpretation));
  duration=playTime(midi.duration);
  if(!notes.length || !Number.isFinite(duration) || duration<=0)throw Error('识谱结果未生成可播放音符');
  loaded=true;offset=0;pageCache.clear();layoutSize=null;reflow();

@@ -9,8 +9,7 @@ export function interpretationFor(xml){
 
 const dynamics={ppp:.48,pp:.58,p:.72,mp:.86,mf:1,f:1.16,ff:1.35,fff:1.48};
 
-function phrasing(toolkit,expansionMap,header,swing,interpretation){
- const mei=new DOMParser().parseFromString(toolkit.getMEI(),'application/xml');
+function phrasing({mei,events},expansionMap,header,swing,interpretation){
  const measures=new Map();
  for(const m of mei.querySelectorAll('measure')){
   const id=m.getAttribute('xml:id');
@@ -20,7 +19,7 @@ function phrasing(toolkit,expansionMap,header,swing,interpretation){
  const levels=[{beat:0,value:1}],bars=[],swingBeats=[];
  const subdivisions=new Map();
  let bar;
- for(const event of toolkit.renderToTimemap({includeMeasures:true})){
+ for(const event of events){
   const beat=event.qstamp;
   if(event.measureOn){
    if(bar&&!Number.isInteger(beat-bar.beat))subdivisions.delete(bar.beat+Math.floor(beat-bar.beat));
@@ -73,8 +72,8 @@ function phrasing(toolkit,expansionMap,header,swing,interpretation){
  };
 }
 
-export function arrange(midi,toolkit,expansionMap,swing,interpretation){
- const {playTime,scoreTime,strength,pulse}=phrasing(toolkit,expansionMap,midi.header,interpretation?.swing??swing,interpretation);
+export function arrange(midi,score,expansionMap,swing,interpretation){
+ const {playTime,scoreTime,strength,pulse}=phrasing(score,expansionMap,midi.header,interpretation?.swing??swing,interpretation);
  const notes=[],ppq=midi.header.ppq;
  const tracks=midi.tracks.filter(t=>t.notes.length);
  for(const [staff,track] of tracks.entries()){
