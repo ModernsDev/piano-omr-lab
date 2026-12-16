@@ -10,8 +10,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from performance_expression import embed_expression
+
 
 def performance_score(root):
+    embed_expression(root)
     misc = root.find("identification/miscellaneous")
     field = misc.find("miscellaneous-field[@name='pianolab-piano-mp3']")
     if field is None:

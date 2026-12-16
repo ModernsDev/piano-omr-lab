@@ -37,16 +37,16 @@ export async function createPiano(audio,samples){
  }
  room.buffer=impulse;out.connect(damping);damping.connect(room);room.connect(wet);wet.connect(compressor);
  const active=new Set();
- function play(midi,when,{gain,duration,release,offset=0}){
+ function play(midi,when,{gain,duration,release,offset=0,attack,trebleDb}){
   const buffer=buffers[midi];
   if(offset>=buffer.duration)return;
   const source=audio.createBufferSource(),tone=audio.createBiquadFilter(),level=audio.createGain();
   const touch=Math.min(1,gain);
   source.buffer=buffer;
-  tone.type='highshelf';tone.frequency.value=1450;tone.gain.value=-13*(1-touch);
+  tone.type='highshelf';tone.frequency.value=1450;tone.gain.value=trebleDb??-13*(1-touch);
   source.connect(tone);tone.connect(level);level.connect(out);
   level.gain.setValueAtTime(0,when);
-  level.gain.linearRampToValueAtTime(gain*trims[midi],when+.002+.01*(1-touch));
+  level.gain.linearRampToValueAtTime(gain*trims[midi],when+(attack??.002+.01*(1-touch)));
   level.gain.setTargetAtTime(0,when+duration,release/6);
   source.start(when,offset);
   source.stop(when+duration+release);

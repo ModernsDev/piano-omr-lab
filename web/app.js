@@ -33,7 +33,7 @@ async function preparePiano(){
 function soundNote(n,when,elapsed=0){
  const duration=((n.sustain??n.duration*n.hold)-elapsed)/rate;
  if(duration<=0)return;
- piano.play(n.midi,when+(elapsed?0:n.delay),{duration:Math.max(.035,duration),gain:n.gain,release:n.release,offset:elapsed/rate});
+ piano.play(n.midi,when+(elapsed?0:n.delay),{...n,duration:Math.max(.035,duration),offset:elapsed/rate});
 }
 let scoreTime,playTime,selectedNote,preview=[];
 const noteGroups=new Map(),frames=[];
@@ -147,7 +147,10 @@ async function selectNote(id,group){
   await preparePiano();
   if(voices!==preview)return;
   const when=audio.currentTime,gain=.78/Math.sqrt(pitches.length);
-  for(const midi of pitches)voices.push(piano.play(midi,when,{gain,duration:.8,release:.35}));
+  for(const midi of pitches){
+   const n=edition?.expressive&&frame.notes.map(id=>edition.byId.get(id)).find(n=>n?.midi===midi);
+   voices.push(piano.play(midi,when,n?{...n,duration:Math.min(.8,n.sustain)}:{gain,duration:.8,release:.35}));
+  }
  }catch(e){if(voices===preview)$('keyboard-hint').textContent=`试听失败：${e.message}`;}
 }
 function turnPage(delta){
@@ -265,7 +268,7 @@ async function load(){
  loaded=true;offset=0;pageCache.clear();layoutSize=null;reflow();
  $('play').disabled=false;$('stop').disabled=false;$('seek').disabled=false;$('seek').max=duration;$('download').hidden=false;
  if(edition){
-  $('badge').textContent='演奏版 · 录音转谱';
+  $('badge').textContent=edition.expressive?'演奏版 · 逐音表现力':'演奏版 · 录音转谱';
   $('detail').textContent=documentXml.querySelector('creator[type="arranger"]')?.textContent||project.title;
   document.querySelector('#info-dialog a').textContent='演奏版 PDF ↗';
   document.querySelector('#info-dialog .muted').textContent='根据录音转写，踏板和放键位置为听辨估计。谱面整理了节奏，播放与 MIDI 保留触键时差、力度和换踏板间隙。';
@@ -274,7 +277,7 @@ async function load(){
   $('badge').textContent=interpretation.label;
   $('detail').textContent+=' 播放加入参考演奏的速度变化和装饰音，导出保留原谱。';
  }
- $('status').textContent=edition?.samples?'曲谱已就绪 · 包内 88 键钢琴采样':'曲谱已就绪 · 原声钢琴采样';update();
+ $('status').textContent='曲谱已就绪'+(edition?.expressive?' · 已加载逐音演奏参数':'')+(edition?.samples?' · 包内 88 键钢琴采样':' · 原声钢琴采样');update();
  window.__pianoLab={get mode(){return mode},get page(){return currentPage},get pages(){return toolkit?.getPageCount()},get tempos(){return midi.header.tempos},get notes(){return notes.length},get duration(){return duration},get playing(){return playing},get position(){return position()},get audioState(){return audio?.state},get toolkit(){return toolkit},get audio(){return audio},get piano(){return piano}};
  }catch(e){$('status').textContent=`加载失败：${e.message}`;const message=document.createElement('div');message.className='empty';message.textContent=`曲谱加载失败：${e.message}。请返回项目重试。`;$('score').replaceChildren(message);}
 }
