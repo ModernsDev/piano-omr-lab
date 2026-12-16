@@ -1,4 +1,5 @@
 import argparse
+import base64
 import json
 import math
 import subprocess
@@ -8,6 +9,24 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+
+
+def performance_score(root):
+    misc = root.find("identification/miscellaneous")
+    field = misc.find("miscellaneous-field[@name='pianolab-piano-mp3']")
+    if field is None:
+        repo = Path(__file__).resolve().parents[1]
+        subprocess.run(["bash", str(repo / "tools/piano.sh")], check=True)
+        source = (repo / "static/vendor/acoustic_grand_piano-mp3.js").read_text(encoding="utf-8")
+        bank = json.loads(source.split("MIDI.Soundfont.acoustic_grand_piano =", 1)[1].rsplit(",", 1)[0] + "}")
+        names = "C Db D Eb E F Gb G Ab A Bb B".split()
+        samples = [bank[f"{names[n % 12]}{n // 12 - 1}"].removeprefix("data:audio/mp3;base64,") for n in range(21, 109)]
+        field = ET.SubElement(misc, "miscellaneous-field", name="pianolab-piano-mp3")
+        field.text = json.dumps(samples, separators=(",", ":"))
+    samples = json.loads(field.text)
+    if not isinstance(samples, list) or len(samples) != 88 or not all(base64.b64decode(s, validate=True) for s in samples):
+        raise ValueError("钢琴音色需要 A0 至 C8 的 88 个采样")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def pack(folder, output):
@@ -30,9 +49,14 @@ def pack(folder, output):
     manifest = json.dumps(metadata, ensure_ascii=False, allow_nan=False).encode()
     if len(manifest) > 65536 or not 0 < pdf.stat().st_size <= 128 << 20 or not 0 < score.stat().st_size <= 16 << 20:
         raise ValueError("文件为空或超出曲谱包大小限制")
-    root = ET.parse(score).getroot()
+    xml = score.read_bytes()
+    root = ET.fromstring(xml)
     if root.tag != "score-partwise" or root.find("part/measure/note/pitch/step") is None or root.find("part/measure/note/duration") is None:
         raise ValueError("需要含音符的 score-partwise MusicXML")
+    if root.findtext("identification/miscellaneous/miscellaneous-field[@name='pianolab-performance']") == "1":
+        xml = performance_score(root)
+        if len(xml) > 16 << 20:
+            raise ValueError("含音色的曲谱超过 16 MiB")
     output.mkdir(parents=True, exist_ok=True)
     target = output / (name.replace("/", "／").replace(":", "：") + ".pianolab")
     with tempfile.TemporaryDirectory(dir=output) as work:
@@ -40,7 +64,7 @@ def pack(folder, output):
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("project.json", manifest)
             z.write(pdf, "source.pdf")
-            z.write(score, "score.musicxml")
+            z.writestr("score.musicxml", xml)
         if target.exists():
             with zipfile.ZipFile(target) as current:
                 if json.loads(current.read("project.json"))["id"] != metadata["id"]:

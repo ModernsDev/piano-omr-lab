@@ -60,7 +60,7 @@ function phrasing({mei,events},expansionMap,header,swing,interpretation){
   else {mark.value=level;mark.target=levels[i+1];}
  }
  return {
-  playTime:t=>timing?timing.forward(warp(t,false)):warp(t,false),
+  playTime:t=>{const swung=warp(t,false);return timing?timing.forward(swung):swung;},
   scoreTime:t=>warp(timing?timing.inverse(t):t,true),
   strength(beat){
    if(interpretation)return interpretation.strength(beat);
@@ -107,6 +107,10 @@ export function arrange(midi,score,expansionMap,swing,interpretation){
     const note={time,midi:n.midi,duration,gain,delay,hold:melody?1:.96,release};
     interpretation?.voice(note,beat,staff,j,chord.length);
     const prior=previous.get(n.midi);
+    if(interpretation&&prior?.time===time){
+     prior.duration=Math.max(prior.duration,duration);
+     continue;
+    }
     if(prior&&time-prior.time<prior.duration+.09){
      prior.hold=.85;
      prior.release=.21;
@@ -116,6 +120,7 @@ export function arrange(midi,score,expansionMap,swing,interpretation){
    }
   }
  }
+ interpretation?.decorate(notes);
  notes.sort((a,b)=>a.time-b.time);
  return {notes,scoreTime,playTime};
 }

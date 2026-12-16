@@ -1,7 +1,15 @@
 import Soundfont from 'soundfont-player';
 
-export async function createPiano(audio){
- const {buffers}=await Soundfont.instrument(audio,'/vendor/acoustic_grand_piano-mp3.js');
+async function decodePiano(audio,samples){
+ const entries=await Promise.all(samples.map(async (sample,index)=>{
+  const bytes=Uint8Array.from(atob(sample),c=>c.charCodeAt(0));
+  return [index+21,await audio.decodeAudioData(bytes.buffer)];
+ }));
+ return Object.fromEntries(entries);
+}
+
+export async function createPiano(audio,samples){
+ const buffers=samples?await decodePiano(audio,samples):(await Soundfont.instrument(audio,'/vendor/acoustic_grand_piano-mp3.js')).buffers;
  const trims={};
  for(const [key,buffer] of Object.entries(buffers)){
   const frames=Math.round(buffer.sampleRate*.18);
